@@ -13,6 +13,7 @@
 // Collection terms are evaluated here, in the core, as the values they build are core values.
 
 import { InternalError } from './errors.js';
+import { ready } from './iteration.js';
 import { num } from './number.js';
 import { matchOf, nodeOf } from './registry.js';
 import { arrayOf, equal, isArray, isObject, isSet, objectOf, setOf } from './value.js';
@@ -86,8 +87,23 @@ function evaluateNode(term, env) {
   return evaluatorOf(term.kind)(term, env);
 }
 
+const isPatternCall = (term) => term.target?.kind === 'builtin'
+  && (term.target.name === 'eq' || term.target.name === 'assign');
+
+// A call's arguments are made ready first (core/iteration.js): a ref among them that
+// iterates over a variable another argument reads (`foo == input.foos[foo]`) runs
+// before the call, as OPA's rewriting of dynamic terms runs it, so the variable is
+// bound when the call reads it. Unification and assignment read their two sides as
+// patterns themselves, so they are evaluated as they stand.
+function* evaluateCall(term, env) {
+  for (const first of ready(term.args, env, evaluate)) {
+    yield* intercepted('node', term.kind, evaluateNode, [term, first]);
+  }
+}
+
 /** The [value, env] pairs of `term` under `env`. */
 export function evaluate(term, env) {
+  if (term.kind === 'Call' && !isPatternCall(term)) return evaluateCall(term, env);
   return intercepted('node', term.kind, evaluateNode, [term, env]);
 }
 
